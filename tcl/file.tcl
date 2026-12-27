@@ -129,6 +129,9 @@ proc ::file::Open {{fName ""}} {
 proc ::file::OpenOrSwitch { fname } {
   set slot [sc_base slot $fname]
   if {$slot != 0} {
+    # ::file::SwitchToBase returns 1 when the base is already the current one,
+    # but that is not a failure: the caller gets what it asked for.
+    if {$slot == [sc_base current]} { return 0 }
     return [::file::SwitchToBase $slot]
   }
   return [::file::Open "$fname"]
