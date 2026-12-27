@@ -1,0 +1,73 @@
+package require tcltest
+namespace import ::tcltest::*
+
+# Tests for ::file::OpenOrSwitch (tcl/file.tcl). The sc_base commands and the
+# ::notify callbacks are replaced by small fakes, so no database is needed.
+
+set test_dir [file dirname [file normalize [info script]]]
+
+# tcl/file.tcl only defines procs: create the namespaces they live in.
+set fh [open [file join $test_dir .. tcl file.tcl]]
+set src [read $fh]
+close $fh
+foreach {- ns} [regexp -all -inline {proc ::([A-Za-z_:]+)::[A-Za-z_]+} $src] {
+    namespace eval ::$ns {}
+}
+source [file join $test_dir .. tcl file.tcl]
+
+namespace eval ::notify {
+    proc GameChanged {args} {}
+    proc DatabaseChanged {args} {}
+}
+
+# Fake database slots: names of the opened bases and the current slot.
+set fake_slots {}
+set fake_current 0
+set opened {}
+
+proc sc_base {cmd args} {
+    switch -- $cmd {
+        slot {
+            set idx [lsearch -exact $::fake_slots [lindex $args 0]]
+            return [expr {$idx < 0 ? 0 : $idx + 1}]
+        }
+        current { return $::fake_current }
+        switch  { set ::fake_current [lindex $args 0] ; return $::fake_current }
+    }
+    error "unexpected sc_base $cmd"
+}
+
+# Replace the real (GUI) opener: records the call and "opens" the base.
+proc ::file::Open {{fName ""}} {
+    lappend ::opened $fName
+    lappend ::fake_slots $fName
+    set ::fake_current [llength $::fake_slots]
+    return 0
+}
+
+proc reset_fakes {slots current} {
+    set ::fake_slots $slots
+    set ::fake_current $current
+    set ::opened {}
+    set ::curr_db $current
+}
+
+test openorswitch-1 "base already open and current: success, nothing reopened" -setup {
+    reset_fakes {/b/one.si5 /b/two.si5} 2
+} -body {
+    list [::file::OpenOrSwitch /b/two.si5] $::opened $::fake_current
+} -result {0 {} 2}
+
+test openorswitch-2 "base open but not current: switches to it" -setup {
+    reset_fakes {/b/one.si5 /b/two.si5} 2
+} -body {
+    list [::file::OpenOrSwitch /b/one.si5] $::opened $::fake_current $::curr_db
+} -result {0 {} 1 1}
+
+test openorswitch-3 "base not open: opens it" -setup {
+    reset_fakes {/b/one.si5} 1
+} -body {
+    list [::file::OpenOrSwitch /b/new.si5] $::opened $::fake_current
+} -result {0 /b/new.si5 2}
+
+cleanupTests
